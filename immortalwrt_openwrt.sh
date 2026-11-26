@@ -464,14 +464,14 @@ clone_dir hong0980/build aria2 axel ddnsto deluge lsscsi libtorrent-rasterbar \
 		  transmission qBittorrent-static luci-app-diskman-js luci-app-tinynote-js \
 		  luci-app-mesh-node luci-app-nikki luci-app-natmap natmap
 
-clone_dir sbwml/openwrt_helloworld kcptun
+clone_dir sbwml/openwrt_helloworld shadowsocks-rust kcptun
 clone_dir dev vernesong/OpenClash luci-app-openclash
 clone_dir fw876/helloworld dns2socks-rust lua-neturl luci-app-ssr-plus \
 		  shadow-tls shadowsocksr-libev trojan dns2socks dns2tcp mosdns
 clone_dir Openwrt-Passwall/openwrt-passwall luci-app-passwall
 clone_dir Openwrt-Passwall/openwrt-passwall2 luci-app-passwall2
 clone_dir Openwrt-Passwall/openwrt-passwall-packages chinadns-ng geoview simple-obfs \
-		  shadowsocks-rust sing-box xray-core
+		  sing-box xray-core
 # clone_dir gdy666/luci-app-lucky lucky luci-app-lucky
 clone_dir kenzok8/openwrt-clashoo clashoo luci-app-clashoo
 
