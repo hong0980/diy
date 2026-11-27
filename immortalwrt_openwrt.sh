@@ -382,15 +382,15 @@ set_config (){
 	esac
 	[[ $TARGET_DEVICE =~ k2p|d2|nx30|ax3000t ]] || add_package \
 		axel automount autosamba diffutils patch luci-app-diskman luci-app-poweroff luci-app-diskman-js \
-		luci-app-nlbwmon luci-app-bypass luci-app-openclash luci-app-passwall2 luci-app-tinynote luci-app-nikki \
+		luci-app-nlbwmon luci-app-openclash luci-app-passwall2 luci-app-tinynote luci-app-nikki \
 		luci-app-uhttpd luci-app-usb-printer luci-app-dockerman luci-app-softwarecenter luci-app-ddns-go \
 		luci-app-qbittorrent luci-app-transmission luci-app-aria2 webui-aria2 luci-app-lucky luci-app-miaplus \
-		luci-app-watchdog luci-app-fchomo luci-i18n-clashoo-zh-cn luci-app-clashoo #luci-app-deluge
+		luci-app-watchdog luci-app-fchomo luci-i18n-clashoo-zh-cn luci-app-clashoo luci-app-deluge
 
 	add_package autocore luci-app-arpbind luci-app-ssr-plus luci-app-passwall \
 				luci-app-upnp luci-app-ttyd luci-app-taskplan luci-app-wizard luci-app-tinynote-js \
 				default-settings-chn luci-app-package-manager luci-app-filebrowser \
-				luci-app-natmap #luci-app-natmapt luci-app-ddnsto
+				luci-app-natmap #luci-app-ddnsto
 
 }
 
@@ -454,7 +454,7 @@ create_directory "package/A"
 set_config
 
 del_package "luci-app-filetransfer luci-app-turboacc"
-clone_dir coolsnowwolf/packages ruby rust
+# clone_dir coolsnowwolf/packages ruby rust
 clone_dir hong0980/build aria2 axel ddnsto deluge lsscsi libtorrent-rasterbar \
 		  luci-app-aria2 luci-app-ddnsto luci-app-deluge luci-app-diskman luci-app-dockerman \
 		  luci-app-easymesh luci-app-filebrowser luci-app-miaplus luci-app-poweroff \
