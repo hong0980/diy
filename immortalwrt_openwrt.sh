@@ -3,11 +3,11 @@
 rm -rf openwrt
 TOKEN=()
 [[ -n $GH_TOKEN ]] && TOKEN=(-H "Authorization: token $GH_TOKEN")
-qb_version=$(curl -sL "${TOKEN[@]}" https://api.github.com/repos/userdocs/qbittorrent-nox-static/releases \
-	| jq -r '.[].tag_name | ltrimstr("release-") | select(contains("_v1."))' \
-	| grep -E '_v1\.[0-9]+' \
-	| sort -Vr | uniq | head -n1
-)
+# qb_version=$(curl -sL "${TOKEN[@]}" https://api.github.com/repos/userdocs/qbittorrent-nox-static/releases \
+# 	| jq -r '.[].tag_name | ltrimstr("release-") | select(contains("_v1."))' \
+# 	| grep -E '_v1\.[0-9]+' \
+# 	| sort -Vr | uniq | head -n1
+# )
 
 op_cache=$(
 	page=1
@@ -582,10 +582,10 @@ done
 # sed -i "/VERSION_NUMBER/ s/if.*/if \$(VERSION_NUMBER),\$(VERSION_NUMBER),${REPO_BRANCH#*-}-SNAPSHOT)/" include/version.mk || true
 
 xc=$(find_first_dir "package/A feeds" "qBittorrent-static")
-pkg_version=$(echo $qb_version | cut -d'_' -f1 )
+# pkg_version=$(echo $qb_version | cut -d'_' -f1 )
 [[ -d $xc ]] && sed -Ei \
-		-e "s/(PKG_VERSION:=).*/\1${pkg_version}/" \
-		-e "s/(PKG_FULL_VERSION:=).*/\1${qb_version}/" \
+		-e "s/(PKG_VERSION:=).*/\15.2.4/" \
+		-e "s/(PKG_FULL_VERSION:=).*/\15.2.4_v1.2.20/" \
 	$xc/Makefile
 
 find {package/A,feeds/luci/applications}/luci-app-*/po -type d 2>/dev/null | while read p; do
