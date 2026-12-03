@@ -21,7 +21,6 @@ op_cache=$(
 		| grep -oP '"browser_download_url": "\K[^"]*cache[^"]*'
 )
 
-CURL_OPTS="-sfL --connect-timeout 10 --max-time 30 --retry 3 --retry-delay 2"
 # curl -s https://api.github.com/repos/kiddin9/kwrt-packages/contents/ | jq -r '.[] | select(.type == "dir" and (.name | startswith(".") | not)) | .name' > kiddin9_packages
 
 color() {
@@ -462,7 +461,7 @@ clone_dir hong0980/build aria2 axel ddnsto deluge lsscsi libtorrent-rasterbar \
 		  luci-app-tinynote luci-app-transmission luci-app-watchdog luci-app-wizard luci-lib-docker \
 		  python-pyasn1 python-pyxdg python-rencode python-setproctitle luci-app-mesh11sd \
 		  transmission qBittorrent-static luci-app-diskman-js luci-app-tinynote-js \
-		  luci-app-mesh-node luci-app-nikki luci-app-natmap natmap
+		  luci-app-mesh-node luci-app-nikki luci-app-natmap natmap stuntman
 
 clone_dir sbwml/openwrt_helloworld shadowsocks-rust kcptun
 clone_dir dev vernesong/OpenClash luci-app-openclash
@@ -476,7 +475,7 @@ clone_dir Openwrt-Passwall/openwrt-passwall-packages chinadns-ng geoview simple-
 clone_dir kenzok8/openwrt-clashoo clashoo luci-app-clashoo
 
 clone_dir fcshark-org/openwrt-fchomo luci-app-fchomo mihomo
-git clone -q https://github.com/muink/openwrt-stuntman package/A/stuntman
+# git clone -q https://github.com/muink/openwrt-stuntman package/A/stuntman
 # git clone -q https://github.com/muink/openwrt-natmapt  package/A/natmapt
 # git clone -q https://github.com/muink/luci-app-natmapt package/A/luci-app-natmapt
 
@@ -605,24 +604,6 @@ sed -Ei '{
 
 chmod +x feeds/packages/utils/dockerd/git-short-commit.sh 1>/dev/null 2>&1
 [[ "$TARGET_DEVICE" =~ armvirt ]] && sed -i '/qbittorrent/d' .config
-
-# [[ $REPO_BRANCH =~ master ]] && sed -i \
-# 	"s/ || (fval == this.default \&\& (this.optional || this.rmempty))//" \
-#   feeds/luci/modules/luci-base/htdocs/luci-static/resources/form.js
-
-# [[ "$REPO" =~ immortal && "$TARGET_DEVICE" =~ x86 ]] && {
-# 	PATCH_NAME="952-add-net-conntrack-events-support-multiple-registrant.patch"
-# 	for dir in target/linux/generic/hack-*; do
-# 		[ -d "$dir" ] || continue
-# 		ver=$(sed -nr 's/.*hack-(.*)/\1/p' <<<"$dir")
-# 		if curl $CURL_OPTS -o "${dir}/${PATCH_NAME}" \
-# 			"https://raw.githubusercontent.com/coolsnowwolf/lede/refs/heads/master/target/linux/generic/hack-${ver}/${PATCH_NAME}"; then
-# 			echo "已添加 hack-${ver} 的 952 补丁"
-# 		else
-# 			echo "coolsnowwolf/lede 中未找到 hack-${ver} 的补丁，跳过" >&2
-# 		fi
-# 	done
-# }
 
 if [[ "$VERSION" == 'slim' ]] || [[ "$TARGET_DEVICE" != 'x86_64' ]]; then
 	sed -Ei '/dockerman|deluge|aria2|transmission|qbittorrent|softwarecenter|watchdog|ddns|diskman/d' .config
