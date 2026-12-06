@@ -461,7 +461,8 @@ clone_dir hong0980/build aria2 axel ddnsto deluge lsscsi libtorrent-rasterbar \
 		  luci-app-tinynote luci-app-transmission luci-app-watchdog luci-app-wizard luci-lib-docker \
 		  python-pyasn1 python-pyxdg python-rencode python-setproctitle luci-app-mesh11sd \
 		  transmission qBittorrent-static luci-app-diskman-js luci-app-tinynote-js \
-		  luci-app-mesh-node luci-app-nikki luci-app-natmap natmap stuntman
+		  luci-app-mesh-node luci-app-nikki
+clone_dir hong0980/luci-app-natmap luci-app-natmap natmap stuntman
 
 clone_dir sbwml/openwrt_helloworld shadowsocks-rust kcptun
 clone_dir dev vernesong/OpenClash luci-app-openclash
