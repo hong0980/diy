@@ -145,64 +145,6 @@ create_feed() {
 	return 1
 }
 
-# clone_dir() {
-# 	[[ $# -lt 1 ]] && return 1
-# 	local repo_url branch temp_dir=$(mktemp -d) find_dir="package feeds target"
-# 	trap 'rm -rf "$temp_dir"' EXIT INT TERM
-# 	if [[ $1 == */* ]]; then
-# 		repo_url="$1"
-# 		shift
-# 	else
-# 		branch="-b $1 --single-branch"
-# 		repo_url="$2"
-# 		shift 2
-# 	fi
-# 	if [[ $1 =~ ^(package|feeds|target)$ ]]; then
-# 		find_dir="$1"
-# 		shift
-# 	fi
-# 	[[ $repo_url =~ ^https?:// ]] || repo_url="https://github.com/$repo_url"
-
-# 	local depth_arg="--depth 1"
-# 	[[ $repo_url =~ nikkinikki-org ]] && depth_arg=""
-
-# 	git clone -q $branch $depth_arg "$repo_url" $temp_dir 2>/dev/null || {
-# 		_printf "$(color cr 拉取) $repo_url [ $(color cr ✕) ]"
-# 		return 1
-# 	}
-
-# 	[[ $repo_url =~ nikkinikki-org ]] && (cd "$temp_dir" && git reset --hard cd3a9ec)
-
-# 	[[ $REPO_BRANCH =~ master && $repo_url =~ hong0980/build ]] && set -- "$@" python-chardet
-
-# 	[[ $repo_url =~ sbwml && $REPO =~ openwrt ]] && set -- "$@" \
-# 		"ipt2socks" "microsocks" "naiveproxy" "pdnsd" "redsocks2" "tcping" "tuic-client" \
-# 		"v2ray-core" "v2ray-geodata" "v2ray-plugin" "xray-plugin" "hysteria"
-
-# 	for target_dir in $@; do
-# 		local source_dir current_dir destination_dir
-# 		# [[ $target_dir =~ ^luci-app ]] && create_feed feeds/luci/applications $target_dir
-# 		if [[ ${repo_url##*/} == ${target_dir} ]]; then
-# 			mv -f ${temp_dir} ${target_dir}
-# 			source_dir=${target_dir}
-# 		else
-# 			source_dir=$(find_first_dir "$temp_dir" "$target_dir")
-# 		fi
-# 		[[ -d "$source_dir" ]] || continue
-# 		current_dir=$(find_first_dir "$find_dir" "$target_dir")
-# 		destination_dir="${current_dir:-package/A/$target_dir}"
-
-# 		[[ -d "$current_dir" ]] && rm -rf "../$(basename "$current_dir")" && mv -f "$current_dir" ../
-# 		if mv -f "$source_dir" "${destination_dir%/*}"; then
-# 			if [[ -d "$current_dir" ]]; then
-# 				_printf "$(color cg 替换) $target_dir [ $(color cg ✔) ]"
-# 			else
-# 				_printf "$(color cb 添加) $target_dir [ $(color cb ✔) ]"
-# 			fi
-# 		fi
-# 	done
-# }
-
 clone_dir() {
 	[[ $# -lt 1 ]] && return 1
 	local repo_url branch temp_dir=$(mktemp -d) find_dir="package feeds target"
@@ -237,77 +179,28 @@ clone_dir() {
 		"ipt2socks" "microsocks" "naiveproxy" "pdnsd" "redsocks2" "tcping" "tuic-client" \
 		"v2ray-core" "v2ray-geodata" "v2ray-plugin" "xray-plugin" "hysteria"
 
-	# ① 只定位不搬运: 自动适配 "同名子目录是包" / "仓库根是包" 两种结构
-	# 仓库第一层同名目录优先, 避开 find -print -quit 先命中
-	#    别的包内部的同名子目录; 没有同名子目录且仓库名==目标名时, 仓库根就是该包(深度0)
-	local target_dir source_dir rel slashes depth
-	local -a queue=()
-	for target_dir in "$@"; do
-		source_dir=$(find_first_dir "$temp_dir" "$target_dir")
-		if [[ $target_dir == "$repo_name" ]]; then
-			if [[ -n $source_dir && -f $source_dir/Makefile ]]; then
-				:                                # ① 同名子目录带 Makefile -> 子目录就是包
-			elif [[ -f $temp_dir/Makefile ]]; then
-				source_dir=$temp_dir             # ② 根直接是 Makefile 结构 -> 根就是包
-			elif [[ -z $source_dir ]]; then
-				source_dir=$temp_dir             # ③ 无同名子目录 -> 根当作包
-			fi                                   # ④ 同名子目录无 Makefile 且根无 -> 仍用子目录
-		fi
-		[[ -n $source_dir ]] || continue
-		if [[ $source_dir == "$temp_dir" ]]; then
-			depth=0                              # 仓库根 -> 最后安装
+	for target_dir in $@; do
+		local source_dir current_dir destination_dir
+		# [[ $target_dir =~ ^luci-app ]] && create_feed feeds/luci/applications $target_dir
+		if [[ ${repo_url##*/} == ${target_dir} ]]; then
+			mv -f ${temp_dir} ${target_dir}
+			source_dir=${target_dir}
 		else
-			rel=${source_dir#"$temp_dir"/}
-			slashes=${rel//[!\/]/}
-			depth=$(( ${#slashes} + 1 ))
+			source_dir=$(find_first_dir "$temp_dir" "$target_dir")
 		fi
-		queue+=("$depth"$'\t'"$target_dir"$'\t'"$source_dir")
-	done
-
-	# ② 深度大的先装: 嵌套子包先取出, 仓库根(深度0)最后 -> 与参数顺序无关
-	local current_dir destination_dir other skipped_dir nested
-	local -a skipped=()
-	while IFS=$'\t' read -r depth target_dir source_dir; do
-		[[ -n $target_dir && -d $source_dir ]] || continue
-
+		[[ -d "$source_dir" ]] || continue
 		current_dir=$(find_first_dir "$find_dir" "$target_dir")
-		# ③ 命中的旧目录若在其它目标包内部(残留/资源目录): 临时改名让 find 跳过它,
-		#    继续找真正的旧包; 否则新包会被放进旧包内部, 随旧包备份一起丢失
-		skipped=()
-		while [[ -n $current_dir ]]; do
-			nested=""
-			for other in "$@"; do
-				[[ $other == "$target_dir" ]] && continue
-				[[ $current_dir == */"$other"/* ]] && { nested=1; break; }
-			done
-			[[ -n $nested ]] || break
-			mv -f "$current_dir" "$current_dir.__skip__"
-			skipped+=("$current_dir")
-			current_dir=$(find_first_dir "$find_dir" "$target_dir")
-		done
-		destination_dir=${current_dir:-package/A/$target_dir}
+		destination_dir="${current_dir:-package/A/$target_dir}"
 
-		if [[ -d $current_dir ]]; then
-			rm -rf "../$(basename "$current_dir")"
-			mv -f "$current_dir" ../
-		fi
-		mkdir -p "${destination_dir%/*}"
-		rm -rf "$destination_dir"
-		[[ $source_dir == "$temp_dir" ]] && rm -rf "$temp_dir/.git"
-		if mv -f "$source_dir" "$destination_dir"; then
-			if [[ -n $current_dir ]]; then
+		[[ -d "$current_dir" ]] && rm -rf "../$(basename "$current_dir")" && mv -f "$current_dir" ../
+		if mv -f "$source_dir" "${destination_dir%/*}"; then
+			if [[ -d "$current_dir" ]]; then
 				_printf "$(color cg 替换) $target_dir [ $(color cg ✔) ]"
 			else
 				_printf "$(color cb 添加) $target_dir [ $(color cb ✔) ]"
 			fi
 		fi
-		# 恢复被跳过的目录: 它还在旧包里面, 之后随旧包一起备份走
-		for skipped_dir in "${skipped[@]}"; do
-			[[ -d $skipped_dir.__skip__ ]] && mv -f "$skipped_dir.__skip__" "$skipped_dir"
-		done
-	done < <(printf '%s\n' "${queue[@]}" | sort -t$'\t' -k1,1nr)
-
-	rm -rf "$temp_dir"
+	done
 }
 
 set_config (){
