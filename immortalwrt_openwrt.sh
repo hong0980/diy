@@ -203,52 +203,6 @@ clone_dir() {
 	done
 }
 
-clone_url() {
-	[[ $# -lt 1 ]] && return 1
-	for url in $@; do
-		[[ $url =~ ^# ]] && continue
-		[[ "$url" =~ ^https?:// ]] || url="https://github.com/${url#github:}"
-		local temp_dir existing_sub_path dest="package/A"
-		temp_dir=$(mktemp -d) && trap 'rm -rf "$temp_dir"' EXIT INT TERM
-
-		if ! git clone -q --depth 1 --single-branch --config \
-			advice.detachedHead=false "$url" "$temp_dir"; then
-			_printf "$(color cr "克隆失败") $url"
-			continue
-		fi
-
-		while IFS= read -r -d '' sub_dir; do
-			sub_dir=$(basename "$sub_dir")
-			existing_sub_path=$(find_first_dir "package feeds target" "$sub_dir")
-			local backup_path=""
-
-			if [[ -d "$existing_sub_path" ]]; then
-				backup_path="../$sub_dir"
-				{ rm -rf "$backup_path" && mv -f "$existing_sub_path" "$backup_path"; } 2>/dev/null
-				dest="$existing_sub_path"
-			fi
-
-			if mv -f "$temp_dir/$sub_dir" "$dest" 2>/dev/null; then
-				if [[ -n $backup_path ]]; then
-					_printf "$(color cg 替换) $sub_dir [ $(color cg ✔) ]"
-				else
-					_printf "$(color cb 添加) $sub_dir [ $(color cb ✔) ]"
-				fi
-			else
-				_printf "$(color cr 更换失败) $sub_dir [ $(color cr ✕) ]"
-				if [[ -n "$backup_path" && -d "$backup_path" ]]; then
-					if mv -f "$backup_path" "$(dirname "$existing_sub_path")"; then
-						_printf "$(color cg 恢复) $sub_dir [ $(color cg ✔) ]"
-					else
-						_printf "$(color cr 恢复失败) $sub_dir [ $(color cr ✕) ]"
-					fi
-				fi
-			fi
-		done < <(find "$temp_dir" -maxdepth 1 -mindepth 1 -type d \
-			-not -name '.*' -not -name '*test*' -print0)
-	done
-}
-
 set_config (){
 	cat >.config<<-EOF
 		CONFIG_KERNEL_BUILD_USER="win3gp"
@@ -485,7 +439,7 @@ clone_dir fcshark-org/openwrt-fchomo luci-app-fchomo mihomo
 
 if [[ $REPO_BRANCH =~ master|23|24|25 ]]; then
 	if [[ $REPO =~ openwrt ]]; then
-		del_package "dnsmasq"
+		# del_package "dnsmasq"
 		create_directory "package/emortal"
 		clone_dir immortalwrt/packages transmission-web-control
 		clone_dir "$REPO_BRANCH" immortalwrt/immortalwrt emortal r8152
@@ -609,6 +563,7 @@ chmod +x feeds/packages/utils/dockerd/git-short-commit.sh 1>/dev/null 2>&1
 if [[ "$VERSION" == 'slim' ]] || [[ "$TARGET_DEVICE" != 'x86_64' ]]; then
 	sed -Ei '/dockerman|deluge|aria2|transmission|qbittorrent|softwarecenter|watchdog|ddns|diskman/d' .config
 fi
+del_package luci-app-openclash
 
 echo -e "$(color cy '更新配置....')\c"
 begin_time=$(date '+%H:%M:%S')
