@@ -441,7 +441,7 @@ if [[ $REPO_BRANCH =~ master|23|24|25 ]]; then
 	if [[ $REPO =~ openwrt ]]; then
 		# del_package "dnsmasq"
 		create_directory "package/emortal"
-		clone_dir immortalwrt/packages transmission-web-control
+		clone_dir "$REPO_BRANCH" immortalwrt/packages transmission-web-control 3proxy
 		clone_dir "$REPO_BRANCH" immortalwrt/immortalwrt emortal r8152
 	else
 		sed -i "s/ImmortalWrt/OpenWrt/g" {$config_generate,include/version.mk} || true
