@@ -42,10 +42,15 @@ color() {
 _STEP_LEN=0
 STATUS_COL=42
 _visible_len() {
-    local s=$1 bytes chars
-    bytes=$(printf %s "$s" | wc -c)
-    chars=${#s}
-    echo $(( chars + (bytes - chars) / 2 ))
+    local s=$1 b width=0
+    for b in $(printf %s "$s" | od -An -v -tu1); do
+        if (( b < 128 )); then
+            (( width += 1 ))
+        elif (( b >= 192 )); then
+            (( width += 2 ))
+        fi
+    done
+    echo "$width"
 }
 step() {
     _STEP_LEN=$(_visible_len "$1")
@@ -82,8 +87,8 @@ _printf() {
     fi
 }
 
-# ================= 2. 通用工具 =================
 find_first_dir() {
+    # shellcheck disable=SC2086
     find $1 -maxdepth 5 -type d -name "$2" -print -quit 2>/dev/null
 }
 
