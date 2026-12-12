@@ -451,7 +451,7 @@ exit 0
     sed -i "s|^\(OPENWRT_RELEASE.*%C\)\(.*\)|\1 ${REPLACEMENT}$(TZ=UTC-8 date +%m月%d日)\2|" package/*/*/*/lib/os-release || true
 
     [[ -f "package/A/mihomo/Makefile" ]] && \
-        sed -Ei 's/(PKG_HASH:=).*/\1e3284a44f1052f1c454c90d418faa244516c2470bf232b455ea18fc4f5fa6028/; s/(PKG_VERSION:=).*/\11.19.34/' package/A/mihomo/Makefile
+        sed -Ei 's/(PKG_HASH:=).*/\1e12ba99db5c0d551c32d1701e86e06827942c2e87e675570cdcffacc08fa5647/; s/(PKG_VERSION:=).*/\11.19.35/' package/A/mihomo/Makefile
 
     [[ -f "feeds/packages/lang/rust/Makefile" ]] && \
         sed -i 's/download-ci-llvm=true/download-ci-llvm=false/g' feeds/packages/lang/rust/Makefile
