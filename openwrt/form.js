@@ -1296,6 +1296,576 @@
      // 注意：上面 proto.onchange + ip.depends 二选一，这里为了演示两种写法都列出来
      // 实际只用一种：声明式只用 depends()，手动驱动只用 onchange + setActive()
 
+
+   ══════════════════════════════════════════════════════════════
+   【API 详细说明 —— cfgvalue / formvalue / findElement / getOption】
+   ══════════════════════════════════════════════════════════════
+
+     这一节把 4 个最容易混的 API 讲透：谁调谁、什么时候能调、传几个参数、
+     返回什么、什么时候必须覆盖、什么时候不能覆盖。
+     先记住一张总表，再看每个 API 的详细说明：
+
+       cfgvalue()     = 读缓存里的旧值（load() 写进去的），不读 DOM，不读 UCI
+       formvalue()    = 读屏幕上的新值（用户刚输入的），读 DOM / 读 ui 控件
+       findElement()  = 在 Map 的 DOM 树里找节点，返回 DOM Node
+       getOption()    = 在 Section 的 children 里找控件对象，返回 form 层实例
+       getUIElement() = 在 Map 的 DOM 树里找 ui 控件，返回 ui 层实例
+       lookupOption() = 在 Map 里按名字找控件，返回 [form 层实例, sid]
+
+     区分三层对象，不要混：
+       form 层实例 = s.option() 返回的 o，上面有 cfgvalue / formvalue / write / depends
+       ui 层实例   = getUIElement() 返回的 widget，上面有 getValue() / setValue() / triggerValidation()
+       DOM 节点    = findElement() 返回的 Node，上面有 value / classList / querySelector()
+
+   ══════════════════════════════════════════════════════════════
+   【API：cfgvalue() —— 读缓存里的旧值】
+   ══════════════════════════════════════════════════════════════
+
+     cfgvalue() 有三个级别，参数和返回都不一样：
+
+     ── 1. AbstractValue.cfgvalue(section_id, set_value?) ──
+
+     签名：
+       cfgvalue(section_id)              → getter，返回缓存值
+       cfgvalue(section_id, set_value)   → setter，把 set_value 写进缓存，返回 set_value
+
+     使用条件：
+       必须传 section_id，传 null 会抛 TypeError
+       必须在 load() 之后调用，load() 还没跑完时缓存是空的，返回 undefined
+       不依赖 DOM，渲染前后都可以调用，只要 load() 已完成
+       不读 UCI，不读屏幕，只读 this.data[section_id] 这个缓存
+
+     返回：
+       缓存里有值 → 返回缓存值（字符串 / 数组 / null）
+       缓存里没有值 → 返回 undefined，不要当成空字符串用
+       setter 调用 → 返回 set_value 本身
+
+     默认实现（不要自己重写一遍）：
+       cfgvalue(section_id, set_value) {
+         if (section_id == null)
+           L.error('TypeError', 'Section ID required');
+         if (arguments.length == 2) {
+           this.data ??= {};
+           this.data[section_id] = set_value;
+         }
+         return this.data?.[section_id];
+       }
+
+     什么时候覆盖：
+       需要做数据转换时才覆盖，例如 UCI 存 '192.168.1.1/24'，只让用户编辑 IP 部分
+       需要从别的地方读旧值时才覆盖，例如从 RPC 缓存里读状态
+       只做展示、不写 UCI 时也要覆盖，例如 DummyValue 显示 RPC 状态
+
+     覆盖时必须遵守的约定：
+       用 arguments.length == 2 判断是 getter 还是 setter，不要用 set_value == null 判断
+       setter 分支必须先把 set_value 写进 this.data[sid]，再返回 set_value
+       getter 分支必须返回 this.data[sid]，不要每次都调 uci.get()，否则缓存和显示会不一致
+
+     示例 1：AbstractValue 级别，数据转换
+     var IpOnlyValue = form.Value.extend({
+       cfgvalue(section_id, set_value) {
+         if (arguments.length == 2) {
+           this.data ??= {};
+           this.data[section_id] = set_value;
+           return set_value;
+         }
+         var raw = this.data?.[section_id] ?? '';
+         return String(raw).split('/')[0];
+       }
+     });
+
+     示例 2：AbstractValue 级别，只做展示
+     var o = s.option(form.DummyValue, '_status', _('状态'));
+     o.cfgvalue = function(sid, set_value) {
+       if (arguments.length == 2) { this.data ??= {}; this.data[sid] = set_value; return set_value; }
+       return this._cachedStatus ?? _('未知');
+     };
+
+     ── 2. Section.cfgvalue(section_id, option?) ──
+
+     签名：
+       s.cfgvalue(sid)             → 返回一个对象 { option名: cfgvalue, ... }，包含该 section 下所有 option 的旧值
+       s.cfgvalue(sid, 'proto')    → 返回单个 option 的旧值，等价于 o.cfgvalue(sid)
+
+     使用条件：
+       必须在 load() 之后调用，依赖 load() 已执行，Map.render() 会自动完成 load()
+       不依赖 DOM，渲染前后都可以调用
+       section_id 必须是该 section 里真实存在的 sid，否则返回空对象 / null
+
+     示例 3：Section 级别，一次读多个旧值
+     // 在保存前比较旧值和新值，决定是否需要重启服务
+     var oldProto = s.cfgvalue(sid, 'proto');
+     var newProto = s.formvalue(sid, 'proto');
+     if (oldProto !== newProto) {
+       console.log('协议已更改，需要重新配置接口');
+     }
+
+     示例 4：Section 级别，一次读全部旧值
+     var allOld = s.cfgvalue(sid);
+     // allOld = { proto: 'static', ipaddr: '192.168.1.1', enabled: '1' }
+
+     ── 3. 什么时候不能用 cfgvalue() ──
+
+     不能用 cfgvalue() 读用户刚输入的值，那是 formvalue() 的事
+     不能在 load() 里调 cfgvalue()，那时缓存还没建好
+     不能在 renderWidget() 里调 cfgvalue() 读别的 option 的值，要用 s.cfgvalue(sid, 'xxx') 或传进来的 cfgvalue 参数
+     不能把 cfgvalue() 的返回当成 Promise，它是同步返回的，不要 await
+
+   ══════════════════════════════════════════════════════════════
+   【API：formvalue() —— 读屏幕上的新值】
+   ══════════════════════════════════════════════════════════════
+
+     formvalue() 也有三个级别，参数和返回和 cfgvalue() 对称，但使用条件完全不同：
+
+     ── 1. AbstractValue.formvalue(section_id) ──
+
+     签名：
+       formvalue(section_id) → 返回当前屏幕输入值
+
+     使用条件：
+       必须在表单渲染（m.render()）完成后调用，渲染前 Map.root 是空的，找不到节点
+       依赖 DOM，渲染前调用会返回 null
+       必须传 section_id，传 null 会抛 TypeError
+
+     返回：
+       用 ui.* 控件时 → 返回 widget.getValue()，类型由控件决定（字符串 / 数组 / 布尔）
+       用 E() 手写控件时 → 必须自己覆盖 formvalue()，否则返回 null
+       节点还没渲染 / 找不到节点 → 返回 null，不要当成空字符串用
+
+     默认实现（用 ui.* 控件时不用覆盖）：
+       formvalue(section_id) {
+         var elem = this.getUIElement(section_id);
+         return elem ? elem.getValue() : null;
+       }
+
+     各控件的 formvalue() 返回对照：
+       Value / TextValue / ListValue → 字符串，例如 '192.168.1.1'
+       DynamicList → 数组，例如 ['8.8.8.8', '1.1.1.1']
+       MultiValue → 数组，例如 ['lan', 'wan']
+       Flag → enabled 或 disabled，例如 '1' 或 '0'，不是 true / false
+       RangeSliderValue → 字符串数字，例如 '50'
+       DummyValue / Button / SectionValue → null，不读输入
+       ListValue 里 Value 的 formvalue() 特殊：若当前值等于 this.default，返回 null（表示用默认值）
+
+     什么时候覆盖：
+       用 E() 手写控件时必须覆盖，例如 E('input') / E('select') / E('textarea')
+       需要做数据转换时覆盖，例如输入框里是 '192.168.1.1'，要返回 '192.168.1.1/24'
+       用 ui.* 控件时不要覆盖，默认实现已经正确
+
+     覆盖模板（用 E() 手写时）：
+       formvalue(section_id) {
+         var el = this.map.findElement('id', this.cbid(section_id));
+         return el ? el.value : null;
+       }
+     注意：必须先判断 el 是否为 null，节点还没渲染时 el 是 null，直接 el.value 会抛错
+
+     示例 1：AbstractValue 级别，读单个新值
+     var o = s.option(form.Value, 'ipaddr', _('IP 地址'));
+     // 在 onchange / Button.onclick 里读
+     o.onchange = function(ev, sid, value) {
+       // value 参数就是 formvalue(sid)，直接用 value，不要再调一次 formvalue()
+       console.log('新值：', value);
+     };
+
+     示例 2：AbstractValue 级别，validate() 里读别的字段的新值
+     o.validate = function(sid, val) {
+       var proto = this.section.formvalue(sid, 'proto');
+       if (proto === 'static' && !val)
+         return _('静态 IP 模式下网关不能为空');
+       return true;
+     };
+
+     ── 2. Section.formvalue(section_id, option?) ──
+
+     签名：
+       s.formvalue(sid)            → 返回一个对象 { option名: formvalue, ... }，包含该 section 下所有 option 的新值
+       s.formvalue(sid, 'proto')   → 返回单个 option 的新值，等价于 o.formvalue(sid)
+
+     使用条件：
+       必须在表单渲染完成后调用，渲染前 Map.root 为空时，会退化为读 cfgvalue()
+       被依赖条件隐藏的控件，其 formvalue() 可能和 cfgvalue() 相同，不要用它判断用户是否改了隐藏字段
+
+     示例 3：Section 级别，一次读全部新值
+     var allNew = s.formvalue(sid);
+     // allNew = { proto: 'static', ipaddr: '192.168.1.1', enabled: '1' }
+
+     示例 4：Section 级别，在 Button.onclick 里读全部新值
+     o.onclick = function(ev, sid) {
+       var vals = this.section.formvalue(sid);
+       return callTest(vals.proto, vals.ipaddr);
+     };
+
+     ── 3. cfgvalue() 和 formvalue() 对照表 ──
+
+       ┌──────────────┬──────────────────────────────┬──────────────────────────────┐
+       │              │ cfgvalue()                   │ formvalue()                  │
+       ├──────────────┼──────────────────────────────┼──────────────────────────────┤
+       │ 读什么       │ 缓存里的旧值               │ 屏幕上的新值               │
+       │ 依赖什么     │ load() 已完成              │ render() 已完成              │
+       │ 依赖 DOM 吗  │ 不依赖                     │ 依赖                         │
+       │ 返回 null 时 │ 缓存为空 / 未加载          │ 节点未渲染 / 无输入控件    │
+       │ 典型用途     │ 比较旧值 / 恢复默认值     │ 校验 / 联动 / 保存前比较   │
+       └──────────────┴──────────────────────────────┴──────────────────────────────┘
+
+     记忆口诀：
+       想知道“原来是什么” → cfgvalue()
+       想知道“用户改成什么” → formvalue()
+       想知道“改没改” → cfgvalue(sid) !== formvalue(sid)
+
+
+   ══════════════════════════════════════════════════════════════
+   【API：findElement() / findElements() —— 在 Map 的 DOM 树里找节点】
+   ══════════════════════════════════════════════════════════════
+
+     这两个是 Map 级别的方法，只在当前 Map 的 DOM 树里找，不会找到别的 Map 的节点。
+
+     签名（参数个数决定含义）：
+       map.findElement('input')              → 1 个参数：当成 querySelector() 选择器，直接传给 querySelector()
+       map.findElement('id', 'cbid.xxx')     → 2 个参数：当成 属性名 + 属性值，拼成 [id="cbid.xxx"] 再找
+       map.findElements('input')             → 同上，返回所有匹配的节点
+       map.findElements('type', 'text')      → 同上，返回所有 type="text" 的节点
+
+     使用条件：
+       必须在 m.render() 完成后调用，渲染前 Map.root 是空的，找不到任何节点
+       传 3 个及以上参数会抛 InternalError，只能传 1 个或 2 个
+       1 个参数时必须是合法的 querySelector() 选择器，写错选择器会抛错
+       2 个参数时第一个是属性名，第二个是属性值，不要把选择器和属性名混在一起
+
+     返回：
+       findElement() → 返回第一个匹配的 DOM Node，找不到返回 null
+       findElements() → 返回 NodeList，可能为空，找不到时长度为 0，不是 null
+
+     默认实现：
+       findElements(...args) {
+         var q = null;
+         if (args.length == 1) q = args[0];
+         else if (args.length == 2) q = '[%s="%s"]'.format(args[0], args[1]);
+         else L.error('InternalError', 'Expecting one or two arguments to findElements()');
+         return this.root.querySelectorAll(q);
+       }
+       findElement(...args) {
+         var res = this.findElements(...args);
+         return res.length ? res[0] : null;
+       }
+
+     示例 1：最常用，按 cbid 找单个控件的输入节点
+     var el = map.findElement('id', o.cbid(sid));
+     // el 是 <input> / <select> / <textarea> 等，具体看控件类型
+
+     示例 2：按属性找，找到第一个
+     var firstText = map.findElement('type', 'text');
+
+     示例 3：按选择器找，找到第一个
+     var firstInput = map.findElement('input[type="text"]');
+
+     示例 4：找所有，遍历
+     var allInputs = map.findElements('input');
+     allInputs.forEach(el => { console.log(el.id, el.value); });
+
+     示例 5：在自定义控件的 formvalue() 里找
+     formvalue(sid) {
+       var el = this.map.findElement('id', this.cbid(sid));
+       return el ? el.value : null;
+     }
+
+     示例 6：在 onchange 里找别的控件的节点
+     proto.onchange = function(ev, sid, value) {
+       var ipEl = this.map.findElement('id', 'cbid.myapp.' + sid + '.ipaddr');
+       if (ipEl) ipEl.value = '';
+     };
+
+     注意：
+       不要用 document.getElementById() / document.querySelector() 全局找
+       同一个页面可能有多个 Map，全局找会撞 id，findElement() 只在当前 Map 里找
+       不要在 render() 之前调 findElement()，那时 root 还没建好，返回 null
+       不要把 findElement() 的返回当成 ui 控件，它是 DOM Node，没有 getValue()，要调 getUIElement() 才有
+
+   ══════════════════════════════════════════════════════════════
+   【API：getOption() —— 在 Section 里找 form 层控件对象】
+   ══════════════════════════════════════════════════════════════
+
+     getOption() 是 Section 级别的方法，找的是 form 层实例，不是 DOM，不是 ui 控件。
+
+     签名（参数个数决定含义）：
+       s.getOption()              → 0 个参数：返回一个对象 { option名: 控件实例, ... }，包含该 section 下所有 option
+       s.getOption('proto')       → 1 个参数：返回单个控件实例，找不到返回 null
+
+     使用条件：
+       不依赖 DOM，渲染前后都可以调用
+       只能找同一个 Section 下的 option，跨 Section 要用 map.lookupOption()
+       参数是 option 名，不是 cbid，不是标题，要和 s.option() 里的 option 名完全一致
+
+     返回：
+       0 个参数 → 返回对象，key 是 option 名，value 是 form 层实例
+       1 个参数 → 返回 form 层实例，找不到返回 null
+       返回的实例上面有 cfgvalue / formvalue / write / depends / setActive / getUIElement 等方法
+
+     示例 1：找单个，读它的旧值 / 新值
+     var protoOpt = s.getOption('proto');
+     if (protoOpt) {
+       var oldVal = protoOpt.cfgvalue(sid);
+       var newVal = protoOpt.formvalue(sid);
+     }
+
+     示例 2：找单个，改它的属性（必须在 m.render() 之前改，渲染后改不会自动刷新界面）
+     var mtuOpt = s.getOption('mtu');
+     if (mtuOpt) mtuOpt.datatype = 'range(1,9000)';
+
+     示例 3：找全部，遍历
+     var allOpts = s.getOption();
+     Object.keys(allOpts).forEach(name => {
+       console.log(name, '->', allOpts[name].cfgvalue(sid));
+     });
+
+     示例 4：和 getUIElement() 对照
+     var formInst = s.getOption('proto'); // form 层，调 cfgvalue / formvalue / depends
+     var uiInst = s.getUIElement(sid, 'proto'); // ui 层，调 getValue() / setValue()
+     var domNode = map.findElement('id', formInst.cbid(sid)); // DOM 层，调 value / classList
+
+     注意：
+       getOption() 返回的是 form 层实例，不要对它调 getValue() / setValue()，那是 ui 层的方法
+       getOption() 找不到时返回 null，不要直接 .cfgvalue()，先判断是否为 null
+       不要用 getOption() 找跨 Section 的 option，要用 map.lookupOption()
+
+   ══════════════════════════════════════════════════════════════
+   【API：getUIElement() —— 找 ui 层控件实例】
+   ══════════════════════════════════════════════════════════════
+
+     getUIElement() 有两个级别，参数和返回都不一样：
+
+     ── 1. AbstractValue.getUIElement(section_id) ──
+
+     签名：
+       o.getUIElement(sid) → 返回 ui 层控件实例，找不到返回 null
+
+     使用条件：
+       必须在 m.render() 完成后调用，渲染前找不到节点，返回 null
+       只有用 ui.* 控件的 option 才有 ui 实例，用 E() 手写控件的返回 null
+       必须传 section_id，多 section 时要传对应的 sid，不要传错
+
+     返回：
+       用 ui.* 控件时 → 返回 ui.AbstractElement 实例，上面有 getValue() / setValue() / triggerValidation()
+       用 E() 手写控件时 → 返回 null，因为手写控件没有 ui 实例
+       节点还没渲染时 → 返回 null
+
+     默认实现：
+       getUIElement(section_id) {
+         var node = this.map.findElement('id', this.cbid(section_id));
+         var inst = node ? dom.findClassInstance(node) : null;
+         return (inst instanceof ui.AbstractElement) ? inst : null;
+       }
+
+     示例 1：读 ui 控件的当前值
+     var uiEl = o.getUIElement(sid);
+     if (uiEl) console.log(uiEl.getValue());
+
+     示例 2：设 ui 控件的值，会自动触发 widget-change
+     var uiEl = o.getUIElement(sid);
+     if (uiEl) uiEl.setValue('static');
+
+     示例 3：主动触发校验
+     var uiEl = o.getUIElement(sid);
+     if (uiEl) uiEl.triggerValidation();
+
+     ── 2. Section.getUIElement(section_id, option?) ──
+
+     签名：
+       s.getUIElement(sid)              → 返回一个对象 { option名: ui实例, ... }
+       s.getUIElement(sid, 'proto')     → 返回单个 ui 实例，找不到返回 null
+
+     使用条件：
+       必须在 m.render() 完成后调用，渲染前返回空对象 / null
+       参数顺序是 (sid, option)，不要写反，写反会找不到
+
+     示例 4：Section 级别，一次读多个 ui 实例
+     var allUi = s.getUIElement(sid);
+     Object.keys(allUi).forEach(name => {
+       var w = allUi[name];
+       if (w) console.log(name, '->', w.getValue());
+     });
+
+     注意：
+       getUIElement() 返回的是 ui 层实例，不要对它调 cfgvalue() / formvalue()，那是 form 层的方法
+       getUIElement() 返回 null 时，说明该控件是手写 E() 控件，要用 findElement() 找 DOM 节点
+
+   ══════════════════════════════════════════════════════════════
+   【API：lookupOption() / cbid() / isActive() / load() / write() / remove() / parse()】
+   ══════════════════════════════════════════════════════════════
+
+     ── lookupOption(name, section_id, config_name?) ──
+
+     签名：
+       map.lookupOption('proto', 'lan')              → 在当前 config 里找
+       map.lookupOption('proto', 'lan', 'network')   → 在指定 config 里找
+       map.lookupOption('network.lan.proto')         → 点分全名，不用传 sid 和 config
+
+     使用条件：
+       必须在 m.render() 完成后调用，依赖 DOM 里的 data-field 属性找节点
+       1 个参数时必须是点分全名 'config.sid.option'，2 个参数时是 option 名 + sid
+
+     返回：
+       找到 → 返回 [form 层实例, sid]，两个元素的数组
+       找不到 → 返回 null
+
+     示例：
+       var res = map.lookupOption('proto', 'lan');
+       if (res) {
+         var opt = res[0]; // form 层实例
+         var sid = res[1]; // 'lan'
+         opt.setActive(sid, true);
+       }
+       var res2 = map.lookupOption('network.lan.proto');
+       // res2 同样是 [实例, 'lan']
+
+     注意：lookupOption() 返回的是数组，不要直接当成实例用，要先取 res[0]
+
+     ── cbid(section_id) ──
+
+     签名：
+       o.cbid(sid) → 返回 'cbid.{config}.{sid}.{option}'
+
+     使用条件：
+       不依赖 DOM，渲染前后都可以调用
+       必须传 sid，不传会生成不完整的 id
+
+     示例：
+       o.cbid('lan') → 'cbid.network.lan.ipaddr'
+       var el = map.findElement('id', o.cbid(sid));
+
+     注意：cbid() 是 form 层实例的方法，Section 本身没有 cbid()，不要调 s.cbid()
+
+     ── isActive(section_id) / setActive(section_id, active) ──
+
+     签名：
+       o.isActive(sid) → 返回 true / false，判断该 option 在该 sid 下是否激活
+       o.setActive(sid, true) → 显示并参与 parse()，返回是否发生了改变
+       o.setActive(sid, false) → 隐藏且不参与 parse()
+
+     使用条件：
+       必须在 m.render() 完成后调用，依赖 DOM 里的 hidden 类判断
+       setActive() 只改 DOM 的 hidden 类和 parse() 的参与状态，不改 UCI
+
+     示例：
+       if (o.isActive(sid)) console.log('当前是激活的');
+       o.setActive(sid, value === 'static');
+
+     注意：setActive() 和 depends() 二选一，不要同写
+
+     ── load(section_id) ──
+
+     签名：
+       o.load(sid) → 返回 Promise，resolve 的值会被写进 cfgvalue 缓存
+
+     使用条件：
+       由 Map.load() / Section.load() 自动调用，不用手动调
+       覆盖时必须返回 Promise，返回普通值会被 Promise.resolve() 包一层
+
+     默认实现：
+       load(section_id) {
+         return this.map.data.get(
+           this.uciconfig ?? this.section.uciconfig ?? this.map.config,
+           this.ucisection ?? section_id,
+           this.ucioption ?? this.option);
+       }
+
+     示例：覆盖 load()，从 RPC 读旧值
+       o.load = function(sid) {
+         return callGetValue(sid).then(data => data.value);
+       };
+
+     ── write(section_id, formvalue) / remove(section_id) ──
+
+     签名：
+       o.write(sid, fval) → 把 fval 写进缓存，返回 map.data.set() 的返回值
+       o.remove(sid) → 从缓存删除，返回 map.data.unset() 的返回值
+
+     使用条件：
+       由 parse() 自动调用，不用手动调
+       write() 只在 formvalue != cfgvalue 时调，值没变时跳过，forcewrite=true 时即使没变也调
+       remove() 在空值 / 依赖不满足 / fval==default 且 rmempty 时调
+       只操作内存缓存，不写磁盘，要写磁盘还需 uci.save() + uci.apply()
+
+     默认实现：
+       write(section_id, formvalue) {
+         return this.map.data.set(
+           this.uciconfig ?? this.section.uciconfig ?? this.map.config,
+           this.ucisection ?? section_id,
+           this.ucioption ?? this.option,
+           formvalue);
+       }
+       remove(section_id) {
+         // 同样走 map.data.unset()，不要直接调 uci.unset()
+         return this.map.data.unset(
+           this.uciconfig ?? this.section.uciconfig ?? this.map.config,
+           this.ucisection ?? section_id,
+           this.ucioption ?? this.option);
+       }
+
+     示例：覆盖 write()，做数据转换
+       o.write = function(sid, value) {
+         return this.map.data.set(this.map.config, sid, this.option, value + '/24');
+       };
+
+     ── parse(section_id) ──
+
+     签名：
+       o.parse(sid) → 返回 Promise，校验失败时 reject TypeError
+
+     使用条件：
+       由 Map.save() / Section.parse() 自动调用，不用手动调
+       parse() 里会依次调 isValid() → cfgvalue() → formvalue() → write() / remove()
+       parse() 只操作内存缓存，不自动调 uci.save()
+
+     注意：不要在 parse() 里调 RPC / 弹框，parse() 只是读输入 + 写缓存
+
+   ══════════════════════════════════════════════════════════════
+   【API：6 个方法怎么选 —— 决策表 + 完整示例】
+   ══════════════════════════════════════════════════════════════
+
+     ┌──────────────────┬──────────────────────────────┬──────────────────────────────┐
+     │ 想做什么         │ 用哪个                       │ 什么时候能调               │
+     ├──────────────────┼──────────────────────────────┼──────────────────────────────┤
+     │ 读旧值           │ cfgvalue()                   │ load() 之后               │
+     │ 读新值           │ formvalue()                  │ render() 之后             │
+     │ 找 DOM 节点      │ findElement()                │ render() 之后             │
+     │ 找 form 控件对象 │ getOption() / lookupOption() │ getOption 随时 / lookup 之后│
+     │ 找 ui 控件对象   │ getUIElement()               │ render() 之后             │
+     │ 找 cbid          │ cbid()                       │ 随时                     │
+     └──────────────────┴──────────────────────────────┴──────────────────────────────┘
+
+     完整示例：一个按钮里把 6 个方法都用一遍
+     o = s.option(form.Button, '_check', _(''));
+     o.inputtitle = _('检查');
+     o.onclick = function(ev, sid) {
+       // 1. 读旧值：用 Section.cfgvalue()
+       var oldProto = this.section.cfgvalue(sid, 'proto');
+       // 2. 读新值：用 Section.formvalue()
+       var newProto = this.section.formvalue(sid, 'proto');
+       // 3. 找 form 控件对象：用 Section.getOption()
+       var protoOpt = this.section.getOption('proto');
+       // 4. 找 ui 控件对象：用 Section.getUIElement()
+       var protoUi = this.section.getUIElement(sid, 'proto');
+       // 5. 找 DOM 节点：用 Map.findElement()
+       var protoDom = this.map.findElement('id', protoOpt.cbid(sid));
+       // 6. 跨 Section 找：用 Map.lookupOption()
+       var res = this.map.lookupOption('proto', sid);
+       if (res) console.log('lookup 找到：', res[0].option, res[1]);
+       // 7. 比较旧值和新值
+       if (oldProto !== newProto) {
+         ui.addNotification(null, E('p', _('协议已更改：%s → %s').format(oldProto, newProto)), 'info');
+       }
+       // 8. 用 ui 实例设值（有 ui 实例时）
+       if (protoUi) protoUi.setValue(newProto);
+       // 9. 用 DOM 节点直接读值（手写控件时）
+       if (protoDom) console.log('DOM value：', protoDom.value);
+       return Promise.resolve();
+     };
+
+     注意：
+       上面 6 个方法不要在 render() 之前调 findElement / getUIElement / lookupOption
+       上面 6 个方法不要在 load() 之前调 cfgvalue
+       上面 6 个方法不要混淆三层：form 层调 cfgvalue / formvalue，ui 层调 getValue / setValue，DOM 层调 value / classList
+
  */
 'use strict';
 'require ui';
