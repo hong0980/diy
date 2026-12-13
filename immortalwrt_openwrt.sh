@@ -197,7 +197,16 @@ clone_dir() {
 	local depth_arg="--depth 1"
 	[[ $repo_url =~ nikkinikki-org ]] && depth_arg=""
 
-	if ! git clone -q $branch $depth_arg "$repo_url" "$temp_dir" 2>/dev/null; then
+	local attempt=0
+	while (( ++attempt <= 3 )); do
+		if git clone -q $branch $depth_arg "$repo_url" "$temp_dir" 2>/dev/null; then
+			break
+		fi
+		rm -rf "$temp_dir"
+		[[ $attempt -lt 3 ]] && sleep $(( attempt * 3 ))
+		temp_dir=$(mktemp -d)
+	done
+	if (( attempt > 3 )); then
 		_printf "拉取" "$repo_url" 1
 		rm -rf "$temp_dir"
 		return 1
