@@ -5,6 +5,7 @@ set -o pipefail
 
 # ================= 0. 环境变量 =================
 TOKEN=()
+CACHE_DAYS=${CACHE_DAYS:-30}
 [[ -n $GH_TOKEN ]] && TOKEN=(-H "Authorization: token $GH_TOKEN")
 # qb_version=$(curl -sL "${TOKEN[@]}" https://api.github.com/repos/userdocs/qbittorrent-nox-static/releases \
 # 	| jq -r '.[].tag_name | ltrimstr("release-") | select(contains("_v1."))' \
@@ -15,12 +16,11 @@ TOKEN=()
 REPO_BRANCH=${REPO_BRANCH/main/master}
 REPO_URL="https://github.com/$REPO/$REPO"
 config_generate="package/base-files/files/bin/config_generate"
-
 echo "REPO_BRANCH=$REPO_BRANCH" >> "$GITHUB_ENV"
 
 # curl -s https://api.github.com/repos/kiddin9/kwrt-packages/contents/ | jq -r '.[] | select(.type == "dir" and (.name | startswith(".") | not)) | .name' > kiddin9_packages
 
-color() {
+paint() {
 	case $1 in
 		cr)  echo -e "\e[1;31m$2\e[0m" ;;  # 红色
 		cg)  echo -e "\e[1;32m$2\e[0m" ;;  # 绿色
@@ -41,7 +41,7 @@ color() {
 
 _STEP_LEN=0
 STATUS_COL=42
-_visible_len() {
+vlen() {
 	local s=$1 b width=0
 	for b in $(printf %s "$s" | od -An -v -tu1); do
 		if (( b < 128 )); then
@@ -52,25 +52,27 @@ _visible_len() {
 	done
 	echo "$width"
 }
-step() {
-	_STEP_LEN=$(_visible_len "$1")
+
+begin() {
+	_STEP_LEN=$(vlen "$1")
 	begin_time=$(date '+%H:%M:%S')
-	echo -en "$(color cy "$1")"
+	echo -en "$(paint cy "$1")"
 }
-status() {
+
+finish() {
 	local rc=$?
 	local end_time=$(date '+%H:%M:%S')
 	local used=$(( $(date +%s -d "$end_time") - $(date +%s -d "$begin_time") ))
 	local pad=$(( STATUS_COL - _STEP_LEN ))
 	(( pad < 1 )) && pad=1
 	if (( rc == 0 )); then
-		printf "%*s[ %s ] ==>用时 %s 秒\n" "$pad" "" "$(color cg ✔)" "$used"
+		printf "%*s[ %s ] ==>用时 %s 秒\n" "$pad" "" "$(paint cg ✔)" "$used"
 	else
-		printf "%*s[ %s ] ==>用时 %s 秒\n" "$pad" "" "$(color cr ✕)" "$used"
+		printf "%*s[ %s ] ==>用时 %s 秒\n" "$pad" "" "$(paint cr ✕)" "$used"
 	fi
 }
 
-_printf() {
+show() {
 	local action=$1 name=$2 rc=${3:-0}
 	local c pad
 	case "$action" in
@@ -80,43 +82,39 @@ _printf() {
 		拉取) c=cr ;;
 		*) c=cc ;;
 	esac
-	pad=$(( STATUS_COL - $(_visible_len "$action") - 1 - $(_visible_len "$name") ))
+	pad=$(( STATUS_COL - $(vlen "$action") - 1 - $(vlen "$name") ))
 	(( pad < 1 )) && pad=1
 	if [[ $rc -eq 0 ]]; then
-		printf "%s %s%*s[ %s ]\n" "$(color $c "$action")" "$name" "$pad" "" "$(color cg ✔)"
+		printf "%s %s%*s[ %s ]\n" "$(paint $c "$action")" "$name" "$pad" "" "$(paint cg ✔)"
 	else
-		printf "%s %s%*s[ %s ]\n" "$(color cr "$action")" "$name" "$pad" "" "$(color cr ✕)"
+		printf "%s %s%*s[ %s ]\n" "$(paint cr "$action")" "$name" "$pad" "" "$(paint cr ✕)"
 	fi
 }
 
-find_first_dir() {
+finddir() {
 	# shellcheck disable=SC2086
 	find $1 -maxdepth 5 -type d -name "$2" -print -quit 2>/dev/null
 }
 
-create_directory() {
+mkdirp() {
 	mkdir -p "$@" 2>/dev/null
 }
 
-add_package() {
+addpkg() {
 	# shellcheck disable=SC2086
 	for z in $@; do
 		[[ $z =~ ^# ]] || echo "CONFIG_PACKAGE_$z=y" >> .config
 	done
 }
 
-add_busybox() {
-	local config_file="package/utils/busybox/Config-defaults.in"
+addbb() {
 	# shellcheck disable=SC2086
 	for z in $@; do
-		[[ "$z" =~ ^# ]] && continue
-		local str=$(echo "$z" | tr 'a-z' 'A-Z')
-		grep -q "BUSYBOX_DEFAULT_$str$" "$config_file" && \
-		sed -i "/^config BUSYBOX_DEFAULT_$str$/{n;n;/default /!{s/$/\n\tdefault y/};/default /s/default .*/default y/}" "$config_file" #&& _printf "$(color cb 添加) busybox_$z [ $(color cb ✔) ]"
+		[[ $z =~ ^# ]] || echo "CONFIG_BUSYBOX_DEFAULT_$(tr 'a-z' 'A-Z' <<< $z)=y" >> .config
 	done
 }
 
-del_package() {
+delpkg() {
 	# shellcheck disable=SC2086
 	for z in $@; do
 		[[ $z =~ ^# ]] || echo "# CONFIG_PACKAGE_$z is not set" >> .config
@@ -124,11 +122,11 @@ del_package() {
 	done
 }
 
-lan_ip() {
+setlan() {
 	sed -i '/lan) ipad/s/".*"/"'"${IP:-$1}"'"/' "$config_generate"
 }
 
-git_diff() {
+mkpatch() {
 	[[ $# -lt 1 ]] && return
 	local original_dir=$(pwd)
 	for i in "$@"; do
@@ -140,7 +138,7 @@ git_diff() {
 			local patch_file="$GITHUB_WORKSPACE/firmware/${REPO}-${REPO_BRANCH}-${i##*/}.patch"
 			git diff -- "$i" > "$patch_file"
 			if [[ -s "$patch_file" ]]; then
-				_printf "生成" "${patch_file##*/}" 0
+				show "生成" "${patch_file##*/}" 0
 			else
 				rm -f "$patch_file"
 			fi
@@ -149,11 +147,11 @@ git_diff() {
 	done
 }
 
-git_apply() {
+applypatch() {
 	[[ $# -lt 1 || $1 =~ ^# ]] && return
 	local patch_source=$1 path=$2 original_dir=$(pwd) rc=0
 	[[ -n $path ]] && {
-		[[ -d $path ]] && cd "$path" || { echo -e "$(color cr '无法进入目录'): $path"; return 1; }
+		[[ -d $path ]] && cd "$path" || { echo -e "$(paint cr '无法进入目录'): $path"; return 1; }
 	}
 	if [[ $patch_source =~ ^http ]]; then
 		wget -qO- "$patch_source" | git apply --ignore-whitespace > /dev/null 2>&1
@@ -162,23 +160,23 @@ git_apply() {
 		git apply --ignore-whitespace < "$patch_source" > /dev/null 2>&1
 		rc=$?
 	else
-		echo -e "$(color cr '无效的补丁源：') $patch_source"
+		echo -e "$(paint cr '无效的补丁源：') $patch_source"
 		cd "$original_dir"
 		return 1
 	fi
-	_printf "执行" "${patch_source##*/}" "$rc"
+	show "执行" "${patch_source##*/}" "$rc"
 	cd "$original_dir"
 	return "$rc"
 }
 
-create_feed() {
+mkfeed() {
 	local patch="$1"
 	local dir_path="$patch/$2"
-	create_directory "$dir_path"
+	mkdirp "$dir_path"
 	ln -sf "$(pwd)/$dir_path" "package/feeds/packages/$2" 2>/dev/null
 }
 
-clone_dir() {
+clone() {
 	[[ $# -lt 1 ]] && return 1
 	local repo_url branch temp_dir find_dir="package feeds target"
 	temp_dir=$(mktemp -d)
@@ -207,7 +205,7 @@ clone_dir() {
 		temp_dir=$(mktemp -d)
 	done
 	if (( attempt > 3 )); then
-		_printf "拉取" "$repo_url" 1
+		show "拉取" "$repo_url" 1
 		rm -rf "$temp_dir"
 		return 1
 	fi
@@ -221,31 +219,31 @@ clone_dir() {
 		"v2ray-core" "v2ray-geodata" "v2ray-plugin" "xray-plugin" "hysteria"
 
 	for target_dir in "$@"; do
-		# [[ $target_dir =~ ^luci-app ]] && create_feed feeds/luci/applications $target_dir
+		# [[ $target_dir =~ ^luci-app ]] && mkfeed feeds/luci/applications $target_dir
 		local source_dir current_dir destination_dir
 		if [[ ${repo_url##*/} == ${target_dir} ]]; then
 			mv -f "${temp_dir}" "${target_dir}"
 			source_dir=${target_dir}
 		else
-			source_dir=$(find_first_dir "$temp_dir" "$target_dir")
+			source_dir=$(finddir "$temp_dir" "$target_dir")
 		fi
 		[[ -d "$source_dir" ]] || continue
-		current_dir=$(find_first_dir "$find_dir" "$target_dir")
+		current_dir=$(finddir "$find_dir" "$target_dir")
 		destination_dir="${current_dir:-package/A/$target_dir}"
 
 		[[ -d "$current_dir" ]] && rm -rf "../$(basename "$current_dir")" && mv -f "$current_dir" ../
 		if mv -f "$source_dir" "${destination_dir%/*}"; then
 			if [[ -d "$current_dir" ]]; then
-				_printf "替换" "$target_dir" 0
+				show "替换" "$target_dir" 0
 			else
-				_printf "添加" "$target_dir" 0
+				show "添加" "$target_dir" 0
 			fi
 		fi
 	done
 	rm -rf "$temp_dir"
 }
 
-set_config() {
+mkconfig() {
 	cat > .config <<-EOF
 		CONFIG_KERNEL_BUILD_USER="win3gp"
 		CONFIG_KERNEL_BUILD_DOMAIN="OpenWrt"
@@ -269,12 +267,12 @@ set_config() {
 			CONFIG_GRUB_TIMEOUT="2"
 			# CONFIG_GRUB_EFI_IMAGES is not set
 			EOF
-			lan_ip "192.168.2.150"
+			setlan "192.168.2.150"
 			echo "FIRMWARE_TYPE=squashfs-combined" >> "$GITHUB_ENV"
-			add_busybox "lsusb lspci lsscsi lsof"
-			add_package "bcm53xx bcm47xx"
+			addbb "lsusb lspci lsscsi lsof"
+			addpkg "bcm53xx bcm47xx"
 			[[ $REPO_BRANCH =~ master|25 ]] || \
-			add_package "kmod-r8101 kmod-r8125 kmod-r8126 kmod-r8152 kmod-r8168"
+			addpkg "kmod-r8101 kmod-r8125 kmod-r8126 kmod-r8152 kmod-r8168"
 			;;
 		r[124]*)
 			cat >> .config <<-EOF
@@ -291,7 +289,7 @@ set_config() {
 				r1*) echo "CONFIG_TARGET_rockchip_armv8_DEVICE_xunlong_orangepi-$TARGET_DEVICE=y" >> .config ;;
 				*)   echo "CONFIG_TARGET_rockchip_armv8_DEVICE_friendlyarm_nanopi-$TARGET_DEVICE=y" >> .config ;;
 			esac
-			lan_ip "192.168.2.1"
+			setlan "192.168.2.1"
 			echo "FIRMWARE_TYPE=sysupgrade" >> "$GITHUB_ENV"
 			;;
 		360T7|h3c-nx30-pro|xiaomi-ax3000t)
@@ -311,11 +309,11 @@ set_config() {
 			echo "CONFIG_TARGET_mediatek_filogic_DEVICE_${CONF_ID}-nmbm=y" >> .config
 			echo "CONFIG_TARGET_mediatek_filogic_DEVICE_${CONF_ID}-stock=y" >> .config
 			echo "CONFIG_TARGET_mediatek_filogic_DEVICE_${CONF_ID}-ubootmod=y" >> .config
-			lan_ip "192.168.5.1"
+			setlan "192.168.5.1"
 			export DEVICE_NAME="$D_NAME"
 			echo "FIRMWARE_TYPE=sysupgrade" >> "$GITHUB_ENV"
-			add_package "luci-app-mesh-node libustream-mbedtls luci-app-nikki luci-app-fchomo luci-i18n-clashoo-zh-cn luci-app-clashoo luci-app-mesh11sd"
-			del_package "wpad-basic-mbedtls wpad-openssl libustream-openssl libustream-wolfssl"
+			addpkg "luci-app-mesh-node libustream-mbedtls luci-app-nikki luci-app-fchomo luci-i18n-clashoo-zh-cn luci-app-clashoo luci-app-mesh11sd"
+			delpkg "wpad-basic-mbedtls wpad-openssl libustream-openssl libustream-wolfssl"
 			;;
 		newifi-d2)
 			cat >> .config <<-EOF
@@ -323,10 +321,10 @@ set_config() {
 			CONFIG_TARGET_ramips_mt7621=y
 			CONFIG_TARGET_ramips_mt7621_DEVICE_d-team_newifi-d2=y
 			EOF
-			lan_ip "192.168.2.1"
+			setlan "192.168.2.1"
 			export DEVICE_NAME="Newifi-D2"
 			echo "FIRMWARE_TYPE=sysupgrade" >> "$GITHUB_ENV"
-			add_package "automount autosamba luci-app-diskman luci-app-usb-printer luci-app-easymesh"
+			addpkg "automount autosamba luci-app-diskman luci-app-usb-printer luci-app-easymesh"
 			;;
 		phicomm_k2p)
 			cat >> .config <<-EOF
@@ -334,9 +332,9 @@ set_config() {
 			CONFIG_TARGET_ramips_mt7621=y
 			CONFIG_TARGET_ramips_mt7621_DEVICE_phicomm_k2p=y
 			EOF
-			lan_ip "192.168.1.1"
+			setlan "192.168.1.1"
 			export DEVICE_NAME="Phicomm-K2P"
-			add_package "luci-app-easymesh"
+			addpkg "luci-app-easymesh"
 			echo "FIRMWARE_TYPE=sysupgrade" >> "$GITHUB_ENV"
 			;;
 		asus_rt-n16)
@@ -353,8 +351,8 @@ set_config() {
 				CONFIG_TARGET_bcm47xx_mips74k_DEVICE_asus_rt-n16=y
 				EOF
 			fi
-			lan_ip "192.168.2.130"
-			add_package "luci-app-easymesh"
+			setlan "192.168.2.130"
+			addpkg "luci-app-easymesh"
 			export DEVICE_NAME="Asus-RT-N16"
 			echo "FIRMWARE_TYPE=n16" >> "$GITHUB_ENV"
 			;;
@@ -364,7 +362,7 @@ set_config() {
 			CONFIG_TARGET_armvirt_64=y
 			CONFIG_TARGET_armvirt_64_Default=y
 			EOF
-			lan_ip "192.168.2.110"
+			setlan "192.168.2.110"
 			echo "FIRMWARE_TYPE=$TARGET_DEVICE" >> "$GITHUB_ENV"
 			;;
 	esac
@@ -372,22 +370,21 @@ set_config() {
 	case "$TARGET_DEVICE" in
 		*k2p*|*d2*|*nx30*|*ax3000t*) ;;
 		*)
-			add_package \
+			addpkg \
 				axel automount autosamba diffutils patch luci-app-diskman luci-app-poweroff luci-app-diskman-js \
 				luci-app-nlbwmon luci-app-openclash luci-app-passwall2 luci-app-tinynote luci-app-nikki \
 				luci-app-uhttpd luci-app-usb-printer luci-app-dockerman luci-app-softwarecenter luci-app-ddns-go \
 				luci-app-qbittorrent luci-app-transmission luci-app-aria2 webui-aria2 luci-app-lucky luci-app-miaplus \
-				luci-app-watchdog luci-app-fchomo luci-i18n-clashoo-zh-cn luci-app-clashoo
+				luci-app-watchdog luci-app-fchomo luci-i18n-clashoo-zh-cn luci-app-clashoo #luci-app-deluge
 			;;
 	esac
 
-	add_package autocore luci-app-arpbind luci-app-ssr-plus luci-app-passwall \
-				luci-app-upnp luci-app-ttyd luci-app-taskplan luci-app-wizard luci-app-tinynote-js \
-				default-settings-chn luci-app-package-manager luci-app-filebrowser \
-				luci-app-natmap
+	addpkg autocore luci-app-arpbind luci-app-ssr-plus luci-app-passwall luci-app-natmap \
+		   luci-app-upnp luci-app-ttyd luci-app-taskplan luci-app-wizard luci-app-tinynote-js \
+		   default-settings-chn luci-app-package-manager luci-app-filebrowser
 }
 
-fetch_cache_index() {
+fetchcache() {
 	local page=1 body
 	op_cache=""
 	while (( page <= 20 )); do
@@ -400,36 +397,38 @@ fetch_cache_index() {
 		| grep -oP '"browser_download_url": "\K[^"]*cache[^"]*' || true
 }
 
-deploy_cache() {
+usecache() {
+	local time=$(TZ=UTC-8 date +%m-%d) CACHE_URL TOOLS_HASH
 	TOOLS_HASH=$(git log --pretty=tformat:"%h" -n1 tools toolchain)
-	local time=$(TZ=UTC-8 date +%m-%d)
 	echo "CACHE_NAME=$REPO-${REPO_BRANCH#*-}-$ARCH-$time-$TOOLS_HASH" >> "$GITHUB_ENV"
-	local CACHE_URL
-	CACHE_URL=$(grep "$REPO.*$ARCH.*$TOOLS_HASH" <<< "$op_cache")
+	CACHE_URL=$(grep "$REPO.*$ARCH.*$TOOLS_HASH" <<< "$op_cache" | head -n1)
 
-	if [[ -z "$CACHE_URL" && -n "$old_cache" ]]; then
-		local url date epoch age
-		url=$(grep "$REPO-${REPO_BRANCH#*-}-$ARCH.*" <<< "$op_cache" | tail -n1)
+	if [[ -z "$CACHE_URL" ]]; then
+		local url date now epoch age
+		url=$(grep "$REPO-${REPO_BRANCH#*-}-$ARCH.*" <<< "$op_cache" | head -n1)
 		if [[ -n "$url" ]]; then
 			date=$(echo "$url" | sed -nE 's/.*-([0-9]{2}-[0-9]{2})-[0-9a-f]+-cache\.tzst/\1/p')
-			epoch=$(date -d "$(date +%Y)-$date" +%s 2>/dev/null || date -d "$(($(date +%Y)-1))-$date" +%s)
-			age=$(( ($(date +%s) - epoch) / 86400 ))
-			if [[ "$age" -lt 30 ]]; then
+			now=$(date +%s)
+			epoch=$(date -d "$(date +%Y)-$date" +%s)
+			(( epoch > now )) && epoch=$(date -d "$(( $(date +%Y) - 1 ))-$date" +%s)
+			age=$(( (now - epoch) / 86400 ))
+			if [[ "$age" -lt "$CACHE_DAYS" ]]; then
 				CACHE_URL=$url
-				echo -e "$(color cy "使用${date}缓存")"
+				echo -e "$(paint cy "使用${date}缓存")"
 			fi
 		fi
 	fi
 
 	if [[ -n "$CACHE_URL" ]]; then
-		step '开始下载缓存'
-		if wget -qc -t 3 -O ../openwrt_cache.tzst "$CACHE_URL"; then
-			status
-			step '部署缓存完成'
+		begin '开始下载缓存'
+		if curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 300 -C - -o ../openwrt_cache.tzst "$CACHE_URL"; then
+			finish
+			begin '部署缓存完成'
 			( tar -I unzstd -xf ../openwrt_cache.tzst || tar --zstd -xf ../openwrt_cache.tzst ) && \
 			sed -i 's/ $(tool.*\/stamp-compile)//' Makefile
-			[[ -d staging_dir ]]; status
+			[[ -d staging_dir ]]; finish
 		else
+			rm -f ../openwrt_cache.tzst
 			echo "CACHE_ACTIONS=true" >> "$GITHUB_ENV"
 		fi
 	else
@@ -437,8 +436,8 @@ deploy_cache() {
 	fi
 }
 
-apply_patches() {
-	color cy "自定义设置.... "
+dopatch() {
+	paint cy "自定义设置.... "
 	local settings="
 	uci -q set upnpd.config.enabled='0'
 	uci -q set system.@system[0].hostname='OpenWrt'
@@ -514,7 +513,7 @@ apply_patches() {
 	# sed -i "/VERSION_NUMBER/ s/if.*/if \$(VERSION_NUMBER),\$(VERSION_NUMBER),${REPO_BRANCH#*-}-SNAPSHOT)/" include/version.mk || true
 
 	# pkg_version=$(echo $qb_version | cut -d'_' -f1 )
-	local xc=$(find_first_dir "package/A feeds" "qBittorrent-static")
+	local xc=$(finddir "package/A feeds" "qBittorrent-static")
 	[[ -d $xc ]] && sed -Ei \
 			-e "s/(PKG_VERSION:=).*/\15.2.4/" \
 			-e "s/(PKG_FULL_VERSION:=).*/\15.2.4_v1.2.20/" \
@@ -541,66 +540,66 @@ apply_patches() {
 	if [[ "$VERSION" == 'slim' || "$TARGET_DEVICE" != 'x86_64' ]]; then
 		sed -Ei '/dockerman|deluge|aria2|transmission|qbittorrent|softwarecenter|watchdog|ddns|diskman/d' .config
 	fi
-	del_package luci-app-openclash
+	delpkg luci-app-openclash
 }
 
 main() {
 	rm -rf openwrt
-	op_cache=$(fetch_cache_index)
+	op_cache=$(fetchcache)
 
-	step "拉取源码 $REPO ${REPO_BRANCH#*-}"
+	begin "拉取源码 $REPO ${REPO_BRANCH#*-}"
 	git clone -q -b "$REPO_BRANCH" "$REPO_URL" openwrt # --depth 1
 	[[ -d openwrt ]] && cd openwrt || exit 1
-	status
+	finish
 
-	step '更新软件....'
+	begin '更新软件....'
 	./scripts/feeds update -a 1>/dev/null 2>&1
 	./scripts/feeds install -a 1>/dev/null 2>&1
-	status
+	finish
 
-	create_directory "package/A"
-	set_config
+	mkdirp "package/A"
+	mkconfig
 
-	del_package "luci-app-filetransfer luci-app-turboacc"
-	# clone_dir coolsnowwolf/packages ruby rust
+	delpkg "luci-app-filetransfer luci-app-turboacc"
+	# clone coolsnowwolf/packages ruby rust
 
-	clone_dir hong0980/build aria2 axel ddnsto deluge lsscsi libtorrent-rasterbar \
-			  luci-app-aria2 luci-app-ddnsto luci-app-deluge luci-app-diskman luci-app-dockerman \
-			  luci-app-easymesh luci-app-filebrowser luci-app-miaplus luci-app-poweroff \
-			  luci-app-qbittorrent luci-app-softwarecenter luci-app-taskplan luci-app-timedtask \
-			  luci-app-tinynote luci-app-transmission luci-app-watchdog luci-app-wizard luci-lib-docker \
-			  python-pyasn1 python-pyxdg python-rencode python-setproctitle luci-app-mesh11sd \
-			  transmission qBittorrent-static luci-app-diskman-js luci-app-tinynote-js \
-			  luci-app-mesh-node luci-app-nikki
-	clone_dir hong0980/openwrt-natmap luci-app-natmap natmap stuntman
-	clone_dir sbwml/openwrt_helloworld shadowsocks-rust kcptun
-	clone_dir dev vernesong/OpenClash luci-app-openclash
-	clone_dir fw876/helloworld dns2socks-rust lua-neturl luci-app-ssr-plus \
-			  shadow-tls shadowsocksr-libev trojan dns2socks dns2tcp mosdns
-	clone_dir Openwrt-Passwall/openwrt-passwall luci-app-passwall
-	clone_dir Openwrt-Passwall/openwrt-passwall2 luci-app-passwall2
-	clone_dir Openwrt-Passwall/openwrt-passwall-packages chinadns-ng geoview simple-obfs \
-			  sing-box xray-core
-	# clone_dir gdy666/luci-app-lucky lucky luci-app-lucky
-	clone_dir kenzok8/openwrt-clashoo clashoo luci-app-clashoo
-	clone_dir fcshark-org/openwrt-fchomo luci-app-fchomo mihomo
+	clone hong0980/build aria2 axel ddnsto deluge lsscsi libtorrent-rasterbar \
+		  luci-app-aria2 luci-app-ddnsto luci-app-deluge luci-app-diskman luci-app-dockerman \
+		  luci-app-easymesh luci-app-filebrowser luci-app-miaplus luci-app-poweroff \
+		  luci-app-qbittorrent luci-app-softwarecenter luci-app-taskplan luci-app-timedtask \
+		  luci-app-tinynote luci-app-transmission luci-app-watchdog luci-app-wizard luci-lib-docker \
+		  python-pyasn1 python-pyxdg python-rencode python-setproctitle luci-app-mesh11sd \
+		  transmission qBittorrent-static luci-app-diskman-js luci-app-tinynote-js \
+		  luci-app-mesh-node luci-app-nikki
+	clone hong0980/openwrt-natmap luci-app-natmap natmap stuntman
+	clone sbwml/openwrt_helloworld shadowsocks-rust kcptun
+	clone dev vernesong/OpenClash luci-app-openclash
+	clone fw876/helloworld dns2socks-rust lua-neturl luci-app-ssr-plus \
+		  shadow-tls shadowsocksr-libev trojan dns2socks dns2tcp mosdns
+	clone Openwrt-Passwall/openwrt-passwall luci-app-passwall
+	clone Openwrt-Passwall/openwrt-passwall2 luci-app-passwall2
+	clone Openwrt-Passwall/openwrt-passwall-packages chinadns-ng geoview simple-obfs \
+		  sing-box xray-core
+	# clone gdy666/luci-app-lucky lucky luci-app-lucky
+	clone kenzok8/openwrt-clashoo clashoo luci-app-clashoo
+	clone fcshark-org/openwrt-fchomo luci-app-fchomo mihomo
 	# git clone -q https://github.com/muink/openwrt-stuntman package/A/stuntman
 	# git clone -q https://github.com/muink/openwrt-natmapt  package/A/natmapt
 	# git clone -q https://github.com/muink/luci-app-natmapt package/A/luci-app-natmapt
 
-	# clone_dir kiddin9/kwrt-packages ddns-go gecoosac lua-maxminddb
-	# clone_dir nikkinikki-org/OpenWrt-nikki nikki luci-app-nikki mihomo-alpha mihomo-meta
+	# clone kiddin9/kwrt-packages ddns-go gecoosac lua-maxminddb
+	# clone nikkinikki-org/OpenWrt-nikki nikki luci-app-nikki mihomo-alpha mihomo-meta
 
 	if [[ $REPO_BRANCH =~ master|23|24|25 ]]; then
 		if [[ $REPO =~ openwrt ]]; then
-			create_directory "package/emortal"
-			clone_dir "$REPO_BRANCH" immortalwrt/packages transmission-web-control 3proxy
-			clone_dir "$REPO_BRANCH" immortalwrt/immortalwrt emortal r8152
+			mkdirp "package/emortal"
+			clone "$REPO_BRANCH" immortalwrt/packages transmission-web-control 3proxy
+			clone "$REPO_BRANCH" immortalwrt/immortalwrt emortal r8152
 		else
 			sed -i "s/ImmortalWrt/OpenWrt/g" {$config_generate,include/version.mk} || true
 		fi
 		if [[ $REPO_BRANCH =~ master|25 ]]; then
-			create_directory feeds/packages/utils/dockerd/patches
+			mkdirp feeds/packages/utils/dockerd/patches
 			wget -qO feeds/packages/utils/dockerd/patches/001-fix-copy-binaries.patch \
 				https://raw.githubusercontent.com/hong0980/diy/refs/heads/master/001-fix-copy-binaries.patch
 			sed -Ei 's/(GO_DEFAULT_VERSION:=).*/\11.27/' feeds/packages/lang/golang/golang-values.mk
@@ -610,15 +609,15 @@ main() {
 		fi
 		rm -rf feeds/luci/applications/luci-app-homeproxy 2>/dev/null
 		git clone -q https://github.com/immortalwrt/homeproxy feeds/luci/applications/luci-app-homeproxy
-		[[ $TARGET_DEVICE =~ k2p|d2 ]] || [[ $TARGET_DEVICE =~ k2p|d2 ]] || add_package "luci-app-homeproxy"
-		# git_diff "feeds/luci/collections/luci-lib-docker" "feeds/luci/applications/luci-app-dockerman"
+		[[ $TARGET_DEVICE =~ k2p|d2 ]] || [[ $TARGET_DEVICE =~ k2p|d2 ]] || addpkg "luci-app-homeproxy"
+		# mkpatch "feeds/luci/collections/luci-lib-docker" "feeds/luci/applications/luci-app-dockerman"
 	fi
 
-	apply_patches
+	dopatch
 
-	step '更新配置....'
+	begin '更新配置....'
 	make defconfig 1>/dev/null 2>&1
-	status
+	finish
 
 	local LINUX_VERSION=$(sed -nr 's/CONFIG_LINUX_(.*)=y/\1/p' .config | tr '_' '.')
 	sed -i "/IMG_PREFIX:/ {s/=/=$REPO-${REPO_BRANCH#*-}-$LINUX_VERSION-\$(shell TZ=UTC-8 date +%m%d-%H%M)-/}" include/image.mk
@@ -635,8 +634,8 @@ main() {
 	# echo "UPLOAD_PACKAGES=false" >> "$GITHUB_ENV"
 	# echo "UPLOAD_SYSUPGRADE=false" >> "$GITHUB_ENV"
 
-	deploy_cache
-	echo -e "$(color cy 当前机型) $(color cb $REPO-${REPO_BRANCH#*-}-$LINUX_VERSION-${DEVICE_NAME})"
+	usecache
+	echo -e "$(paint cy 当前机型) $(paint cb $REPO-${REPO_BRANCH#*-}-$LINUX_VERSION-${DEVICE_NAME})"
 	echo -e "\e[1;35m脚本运行完成！\e[0m"
 }
 
