@@ -109,8 +109,10 @@ addpkg() {
 
 addbb() {
 	# shellcheck disable=SC2086
+	local config_file="package/utils/busybox/Config-defaults.in"
 	for z in $@; do
-		[[ $z =~ ^# ]] || echo "CONFIG_BUSYBOX_DEFAULT_$(tr 'a-z' 'A-Z' <<< $z)=y" >> .config
+		[[ "$z" =~ ^# ]] && continue
+		sed -i "/^config BUSYBOX_DEFAULT_${z^^}$/{n;n;s/default.*/default y/}" "$config_file"
 	done
 }
 
