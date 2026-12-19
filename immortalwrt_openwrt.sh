@@ -383,7 +383,7 @@ mkconfig() {
 
 	addpkg autocore luci-app-arpbind luci-app-ssr-plus luci-app-passwall luci-app-natmap \
 		   luci-app-upnp luci-app-ttyd luci-app-taskplan luci-app-wizard luci-app-tinynote-js \
-		   default-settings-chn luci-app-package-manager luci-app-filebrowser
+		   default-settings-chn luci-app-package-manager luci-app-filebrowser luci-app-myshaper
 }
 
 fetchcache() {
@@ -572,7 +572,7 @@ main() {
 		  luci-app-tinynote luci-app-transmission luci-app-watchdog luci-app-wizard luci-lib-docker \
 		  python-pyasn1 python-pyxdg python-rencode python-setproctitle luci-app-mesh11sd \
 		  transmission qBittorrent-static luci-app-diskman-js luci-app-tinynote-js \
-		  luci-app-mesh-node luci-app-nikki
+		  luci-app-mesh-node luci-app-nikki luci-app-myshaper
 	clone hong0980/openwrt-natmap luci-app-natmap natmap stuntman
 	clone sbwml/openwrt_helloworld shadowsocks-rust kcptun
 	clone dev vernesong/OpenClash luci-app-openclash

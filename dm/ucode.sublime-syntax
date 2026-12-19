@@ -1,7 +1,7 @@
 %YAML 1.2
 ---
 name: ucode
-file_extensions: [uc, uc.tmpl, utpl]
+file_extensions: [uc]
 first_line_match: '^#!.*?\bucode\b'
 scope: source.uc
 version: 2
@@ -43,7 +43,9 @@ contexts:
     - include: code
 
   code:
+    - include: ternary
     - include: comments
+    - include: template_comment # 模板文件才有这一行，.uc 原版没有就不用加
     - include: strings
     - include: regexps
     - include: numbers
@@ -69,6 +71,12 @@ contexts:
         - match: '\*/'
           scope: punctuation.definition.comment.end.uc
           pop: true
+
+  ternary:
+    - match: '\?\?|\?\.|\?'
+      scope: keyword.operator.ternary.uc
+    - match: ':'
+      scope: keyword.operator.ternary.uc
 
   strings:
     - match: '`'
@@ -217,7 +225,7 @@ contexts:
       scope: variable.other.uc
 
   punctuation:
-    - match: '[{}()\[\];,.:]'
+    - match: '[{}()\[\];,.]'
       scope: punctuation.uc
 
   template_statement:
