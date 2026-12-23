@@ -314,8 +314,8 @@ mkconfig() {
 			setlan "192.168.5.1"
 			export DEVICE_NAME="$D_NAME"
 			echo "FIRMWARE_TYPE=sysupgrade" >> "$GITHUB_ENV"
-			addpkg "luci-app-mesh-node libustream-mbedtls luci-app-nikki luci-app-fchomo luci-i18n-clashoo-zh-cn luci-app-clashoo luci-app-mesh11sd"
-			delpkg "wpad-basic-mbedtls wpad-openssl libustream-openssl libustream-wolfssl"
+			addpkg "luci-app-mesh-node luci-app-nikki luci-app-fchomo luci-i18n-clashoo-zh-cn luci-app-clashoo luci-app-mesh11sd"
+			# delpkg "wpad-basic-mbedtls wpad-openssl libustream-openssl libustream-wolfssl"
 			;;
 		newifi-d2)
 			cat >> .config <<-EOF
@@ -370,7 +370,7 @@ mkconfig() {
 	esac
 
 	case "$TARGET_DEVICE" in
-		*k2p*|*d2*|*nx30*|*ax3000t*) ;;
+		*k2p*|*d2*|*nx30*|*ax3000t*|*360*) ;;
 		*)
 			addpkg \
 				axel automount autosamba diffutils patch luci-app-diskman luci-app-poweroff luci-app-diskman-js \
@@ -383,7 +383,7 @@ mkconfig() {
 
 	addpkg autocore luci-app-arpbind luci-app-ssr-plus luci-app-passwall luci-app-natmap \
 		   luci-app-upnp luci-app-ttyd luci-app-taskplan luci-app-wizard luci-app-tinynote-js \
-		   default-settings-chn luci-app-package-manager luci-app-filebrowser luci-app-myshaper
+		   default-settings-chn luci-app-filebrowser
 }
 
 fetchcache() {
@@ -468,12 +468,6 @@ dopatch() {
 	[[ -f "feeds/packages/lang/rust/Makefile" ]] && \
 		sed -i 's/download-ci-llvm=true/download-ci-llvm=false/g' feeds/packages/lang/rust/Makefile
 
-	# [ -f package/A/luci-app-natmapt/Makefile ] && \
-	#       sed -i '/LUCI_DEPENDS/ s/$/ +stuntman-client +natmapt-client-script-transmission +natmapt-client-script-deluge +natmapt-notify-script-pushbullet/' package/A/luci-app-natmapt/Makefile
-
-	# [ -f package/A/natmapt/Makefile ] && \
-	#       sed -Ei '/PROVIDES/a\  USERID:=natmap=761:natmap=761' package/A/natmapt/Makefile
-
 	[[ -f package/A/lucky/files/luckyuci ]] && \
 		sed -i '/enabled/s/1/0/' package/A/lucky/files/luckyuci
 
@@ -492,19 +486,26 @@ dopatch() {
 			/HOST_BUILD_DEPENDS/i\PYTHON3_PKG_WHEEL_NAME:=mako
 		}' feeds/packages/lang/python/python-mako/Makefile
 
-	local clashoo_Makefile="package/A/clashoo/Makefile"
-	if [[ -f "$clashoo_Makefile" ]]; then
+	local ch_Makefile="package/A/clashoo/Makefile"
+	if [[ -f "$ch_Makefile" ]]; then
 		local new_release new_version new_upstream
-		new_release="$(sed -nr 's/PKG_RELEASE:=(.*)/\1/p' $clashoo_Makefile)"
-		new_version="$(sed -nr 's/PKG_VERSION:=(.*)\$.*/\1/p' $clashoo_Makefile)"
-		new_upstream="$(sed -nr 's/PKG_UPSTREAM_VERSION:=(.*)/\1/p' $clashoo_Makefile)"
-		wget -qO $clashoo_Makefile https://raw.githubusercontent.com/hong0980/diy/refs/heads/master/clashoo_Makefile
+		new_release="$(sed -nr 's/PKG_RELEASE:=(.*)/\1/p' $ch_Makefile)"
+		new_version="$(sed -nr 's/PKG_VERSION:=(.*)\$.*/\1/p' $ch_Makefile)"
+		new_upstream="$(sed -nr 's/PKG_UPSTREAM_VERSION:=(.*)/\1/p' $ch_Makefile)"
+		wget -qO $ch_Makefile https://raw.githubusercontent.com/hong0980/diy/refs/heads/master/clashoo.Makefile
 		[[ -n "$new_release" ]] && \
-			sed -Ei "s/(PKG_RELEASE:=).*/\1${new_release}/" $clashoo_Makefile || true
+			sed -Ei "s/(PKG_RELEASE:=).*/\1${new_release}/" $ch_Makefile || true
 		[[ -n "$new_version" && -n "$new_upstream" ]] && \
-			sed -Ei "s/(PKG_VERSION:=).*/\1${new_version}${new_upstream}/" $clashoo_Makefile || true
+			sed -Ei "s/(PKG_VERSION:=).*/\1${new_version}${new_upstream}/" $ch_Makefile || true
 		rm -rf package/A/clashoo/patches
+		find package/A/clashoo/files/usr/share/clashoo -type f -name '*.sh' -exec chmod 0755 {} +
 	fi
+
+	for d in feeds/routing/mesh11sd feeds/packages/net/mesh11sd; do
+		[[ -d "$d" ]] || continue
+		wget -qO $d/Makefile \
+			https://raw.githubusercontent.com/openwrt/packages/refs/heads/master/net/mesh11sd/Makefile
+	done
 
 	for d in package/A/luci-app-openclash feeds/luci/applications/luci-app-openclash; do
 		[[ -d "$d" ]] || continue
@@ -572,7 +573,7 @@ main() {
 		  luci-app-tinynote luci-app-transmission luci-app-watchdog luci-app-wizard luci-lib-docker \
 		  python-pyasn1 python-pyxdg python-rencode python-setproctitle luci-app-mesh11sd \
 		  transmission qBittorrent-static luci-app-diskman-js luci-app-tinynote-js \
-		  luci-app-mesh-node luci-app-nikki luci-app-myshaper
+		  luci-app-mesh-node luci-app-nikki
 	clone hong0980/openwrt-natmap luci-app-natmap natmap stuntman
 	clone sbwml/openwrt_helloworld shadowsocks-rust kcptun
 	clone dev vernesong/OpenClash luci-app-openclash
