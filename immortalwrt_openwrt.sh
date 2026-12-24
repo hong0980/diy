@@ -376,7 +376,7 @@ mkconfig() {
 				axel automount autosamba diffutils patch luci-app-diskman luci-app-poweroff luci-app-diskman-js \
 				luci-app-nlbwmon luci-app-openclash luci-app-passwall2 luci-app-tinynote luci-app-nikki \
 				luci-app-uhttpd luci-app-usb-printer luci-app-dockerman luci-app-softwarecenter luci-app-ddns-go \
-				luci-app-qbittorrent luci-app-transmission luci-app-aria2 webui-aria2 luci-app-lucky luci-app-miaplus \
+				luci-app-qbittorrent luci-app-transmission luci-app-aria2 webui-aria2 luci-app-miaplus \
 				luci-app-watchdog luci-app-fchomo luci-i18n-clashoo-zh-cn luci-app-clashoo #luci-app-deluge
 			;;
 	esac
@@ -463,13 +463,10 @@ dopatch() {
 	sed -i "s|^\(OPENWRT_RELEASE.*%C\)\(.*\)|\1 ${REPLACEMENT}$(TZ=UTC-8 date +%m月%d日)\2|" package/*/*/*/lib/os-release || true
 
 	[[ -f "package/A/mihomo/Makefile" ]] && \
-		sed -Ei 's/(PKG_HASH:=).*/\1e12ba99db5c0d551c32d1701e86e06827942c2e87e675570cdcffacc08fa5647/; s/(PKG_VERSION:=).*/\11.19.35/' package/A/mihomo/Makefile
+		sed -Ei 's/(PKG_HASH:=).*/\1e12ba99db5c0d551c32d1701e86e06827942c2e87e675570cdcffacc08fa5647/; s/(PKG_VERSION:=).*/\11.19.36/' package/A/mihomo/Makefile
 
 	[[ -f "feeds/packages/lang/rust/Makefile" ]] && \
 		sed -i 's/download-ci-llvm=true/download-ci-llvm=false/g' feeds/packages/lang/rust/Makefile
-
-	[[ -f package/A/lucky/files/luckyuci ]] && \
-		sed -i '/enabled/s/1/0/' package/A/lucky/files/luckyuci
 
 	[[ -f 'feeds/packages/lang/python/python-typing-extensions/Makefile' ]] && \
 		sed -Ei 's/(PKG_HASH:=).*/\1dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5/; s/(PKG_VERSION:=).*/\14.16.0/' feeds/packages/lang/python/python-typing-extensions/Makefile
@@ -583,7 +580,6 @@ main() {
 	clone Openwrt-Passwall/openwrt-passwall2 luci-app-passwall2
 	clone Openwrt-Passwall/openwrt-passwall-packages chinadns-ng geoview simple-obfs \
 		  sing-box xray-core
-	# clone gdy666/luci-app-lucky lucky luci-app-lucky
 	clone kenzok8/openwrt-clashoo clashoo luci-app-clashoo
 	clone fcshark-org/openwrt-fchomo luci-app-fchomo mihomo
 	# git clone -q https://github.com/muink/openwrt-stuntman package/A/stuntman
